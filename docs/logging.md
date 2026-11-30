@@ -38,7 +38,7 @@ Following the common container convention, the two streams are kept separate:
 | HumHub app log (`DbTarget`) | App `error` + `warning` | `log` DB table (admin UI) | DB rows | Daily cron prune, 7 day retention |
 | Worker | Queue job output | `stdout`/`stderr` | text | Docker log driver |
 | Scheduler | Cron run output | `stdout`/`stderr` | text | Docker log driver |
-| Startup | Migrations, module updates | `stdout` | text | Docker log driver |
+| Startup | Migrations, module updates, asset warm-up | `stdout` | text | Docker log driver |
 
 The container streams are surfaced through `docker logs <container>`. The HumHub app
 log is additionally visible under **Administration -> Information -> Logging**.
