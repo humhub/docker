@@ -1,6 +1,10 @@
 Changelog
 =========
 
+November 30, 2026
+-----------------
+- Enh: Publish the assets and build the theme CSS on startup (`yii cache/warm`), so the first request after a new container does not wait for them (requires humhub/humhub#8815)
+
 November 24, 2026
 -----------------
 - Fix: Set X-Forwarded-Host from Host if the proxy does not send it, so URLs behind a TLS-terminating proxy no longer contain `:80` (FrankenPHP omits Host from `getallheaders()`)
