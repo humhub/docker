@@ -81,6 +81,8 @@ jobs:
         echo "docker_sha=$(git rev-parse HEAD)"   >> $GITHUB_OUTPUT
 
     - name: Build the Docker Image
+      env:
+        BUILDX_NO_DEFAULT_ATTESTATIONS: 1
       run: |
         cd image; docker build . --file Dockerfile \
           --build-arg HUMHUB_GIT_BRANCH=${{ steps.resolve.outputs.release_tag }} \
