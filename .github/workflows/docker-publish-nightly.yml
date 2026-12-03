@@ -19,8 +19,17 @@ on:
           - linux/arm64
 
 jobs:
-  build:
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      tag:           ${{ steps.resolve.outputs.tag }}
+      humhub_branch: ${{ steps.resolve.outputs.humhub_branch }}
+      push_rolling:  ${{ steps.resolve.outputs.push_rolling }}
+      matrix:        ${{ steps.resolve.outputs.matrix }}
+      immutable:     ${{ steps.immutable.outputs.value }}
+      core_sha:      ${{ steps.immutable.outputs.core_sha }}
+      created:       ${{ steps.immutable.outputs.created }}
+      docker_sha:    ${{ steps.immutable.outputs.docker_sha }}
     steps:
     - name: Resolve branch, tag and platforms
       id: resolve
@@ -56,18 +65,46 @@ jobs:
           PUSH_ROLLING="false"
         fi
 
+        # One build job per platform, each on a native runner (no QEMU emulation).
+        # Both runners are pinned to the same Ubuntu release, as arm64 has no "latest" label.
+        UBUNTU="24.04"
+        MATRIX=$(jq -cn --arg p "$PLATFORMS" --arg u "$UBUNTU" '{include: [$p | split(",")[] | {
+          platform: .,
+          arch: sub("linux/"; ""),
+          runner: ("ubuntu-" + $u + (if . == "linux/arm64" then "-arm" else "" end))
+        }]}')
+
         echo "ref=$REF"                     >> $GITHUB_OUTPUT
         echo "tag=$TAG"                     >> $GITHUB_OUTPUT
         echo "humhub_branch=$HUMHUB_BRANCH" >> $GITHUB_OUTPUT
-        echo "platforms=$PLATFORMS"         >> $GITHUB_OUTPUT
         echo "push_rolling=$PUSH_ROLLING"   >> $GITHUB_OUTPUT
+        echo "matrix=$MATRIX"               >> $GITHUB_OUTPUT
 
+    - name: Generate immutable tag
+      id: immutable
+      run: |
+        # Resolved once here so all platform builds share tag, timestamp and revisions
+        NOW=$(date -u +%s)
+        TIMESTAMP=$(date -u -d @$NOW '+%Y%m%d%H%M%S')
+        CREATED=$(date -u -d @$NOW '+%Y-%m-%dT%H:%M:%SZ')
+        GIT_SHA=$(git ls-remote https://github.com/humhub/humhub.git refs/heads/${{ steps.resolve.outputs.humhub_branch }} | cut -f1)
+        # Commit of the docker branch to build (github.sha would be the dispatcher's main commit)
+        DOCKER_SHA=$(git ls-remote "https://github.com/${{ github.repository }}.git" "refs/heads/${{ steps.resolve.outputs.ref }}" | cut -f1)
+        [ -n "$GIT_SHA" ] && [ -n "$DOCKER_SHA" ] || { echo "Could not resolve core or docker revision" >&2; exit 1; }
+        echo "value=${{ steps.resolve.outputs.tag }}-${TIMESTAMP}-${GIT_SHA:0:7}" >> $GITHUB_OUTPUT
+        echo "core_sha=${GIT_SHA}"                >> $GITHUB_OUTPUT
+        echo "created=${CREATED}"                 >> $GITHUB_OUTPUT
+        echo "docker_sha=${DOCKER_SHA}"           >> $GITHUB_OUTPUT
+
+  build:
+    needs: prepare
+    strategy:
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
     - uses: actions/checkout@v4
       with:
-        ref: ${{ steps.resolve.outputs.ref }}
-
-    - name: Set up QEMU
-      uses: docker/setup-qemu-action@v3
+        ref: ${{ needs.prepare.outputs.docker_sha }}
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v3
@@ -78,34 +115,66 @@ jobs:
         DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
       run: docker login -u $DOCKER_USER -p $DOCKER_PASSWORD
 
-    - name: Generate immutable tag
-      id: immutable
-      run: |
-        # One timestamp for the immutable tag and the created label so both agree
-        NOW=$(date -u +%s)
-        TIMESTAMP=$(date -u -d @$NOW '+%Y%m%d%H%M%S')
-        CREATED=$(date -u -d @$NOW '+%Y-%m-%dT%H:%M:%SZ')
-        GIT_SHA=$(git ls-remote https://github.com/humhub/humhub.git refs/heads/${{ steps.resolve.outputs.humhub_branch }} | cut -f1)
-        echo "value=${{ steps.resolve.outputs.tag }}-${TIMESTAMP}-${GIT_SHA:0:7}" >> $GITHUB_OUTPUT
-        echo "core_sha=${GIT_SHA}"                >> $GITHUB_OUTPUT
-        echo "created=${CREATED}"                 >> $GITHUB_OUTPUT
-        # Commit of the checked out docker branch (github.sha would be the dispatcher's main commit)
-        echo "docker_sha=$(git rev-parse HEAD)"   >> $GITHUB_OUTPUT
-
-    - name: Build and push
+    # Pushed untagged (by digest); the merge job assembles the tagged image index
+    - name: Build and push by digest
+      id: build
       uses: docker/build-push-action@v6
       with:
         context: ./image
         file: ./image/Dockerfile
-        platforms: ${{ steps.resolve.outputs.platforms }}
-        push: true
+        platforms: ${{ matrix.platform }}
         provenance: false
         build-args: |
-          HUMHUB_GIT_BRANCH=${{ steps.resolve.outputs.humhub_branch }}
-          HUMHUB_GIT_REVISION=${{ steps.immutable.outputs.core_sha }}
-          IMAGE_REVISION=${{ steps.immutable.outputs.docker_sha }}
-          IMAGE_CREATED=${{ steps.immutable.outputs.created }}
-          IMAGE_TAG=${{ steps.immutable.outputs.value }}
-        tags: |
-          humhub/humhub:${{ steps.immutable.outputs.value }}
-          ${{ steps.resolve.outputs.push_rolling == 'true' && format('humhub/humhub:{0}', steps.resolve.outputs.tag) || '' }}
+          HUMHUB_GIT_BRANCH=${{ needs.prepare.outputs.humhub_branch }}
+          HUMHUB_GIT_REVISION=${{ needs.prepare.outputs.core_sha }}
+          IMAGE_REVISION=${{ needs.prepare.outputs.docker_sha }}
+          IMAGE_CREATED=${{ needs.prepare.outputs.created }}
+          IMAGE_TAG=${{ needs.prepare.outputs.immutable }}
+        outputs: type=image,name=humhub/humhub,push-by-digest=true,name-canonical=true,push=true
+
+    - name: Export digest
+      run: |
+        mkdir -p "${{ runner.temp }}/digests"
+        DIGEST="${{ steps.build.outputs.digest }}"
+        touch "${{ runner.temp }}/digests/${DIGEST#sha256:}"
+
+    # The channel tag keeps artifact names unique when the dispatcher builds several refs in one run
+    - name: Upload digest
+      uses: actions/upload-artifact@v4
+      with:
+        name: digests-${{ needs.prepare.outputs.tag }}-${{ matrix.arch }}
+        path: ${{ runner.temp }}/digests/*
+        if-no-files-found: error
+        retention-days: 1
+
+  merge:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+    - name: Download digests
+      uses: actions/download-artifact@v4
+      with:
+        path: ${{ runner.temp }}/digests
+        pattern: digests-${{ needs.prepare.outputs.tag }}-*
+        merge-multiple: true
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Docker Login
+      env:
+        DOCKER_USER: ${{ secrets.DOCKER_USER }}
+        DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+      run: docker login -u $DOCKER_USER -p $DOCKER_PASSWORD
+
+    - name: Create image index and push tags
+      working-directory: ${{ runner.temp }}/digests
+      run: |
+        TAGS=(-t "humhub/humhub:${{ needs.prepare.outputs.immutable }}")
+        if [ "${{ needs.prepare.outputs.push_rolling }}" = "true" ]; then
+          TAGS+=(-t "humhub/humhub:${{ needs.prepare.outputs.tag }}")
+        fi
+        docker buildx imagetools create "${TAGS[@]}" $(printf 'humhub/humhub@sha256:%s ' *)
+
+    - name: Inspect image
+      run: docker buildx imagetools inspect "humhub/humhub:${{ needs.prepare.outputs.immutable }}"
