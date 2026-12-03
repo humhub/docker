@@ -25,12 +25,10 @@ RUN git clone https://github.com/humhub/humhub.git . && \
 FROM dunglas/frankenphp:1-php8.4
 
 USER root
-#RUN apt-get update && apt-get install -y supervisor bash && rm -rf /var/lib/apt/lists/*
-RUN apt-get update && apt-get install -y supervisor bash procps joe mariadb-client
-
-# ffmpeg and ffprobe for video and audio files: their dimensions and duration, and the audio track for speech
-# recognition (e.g. subtitles created by AI), see docs/video-audio.md
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+    && apt-get install -y supervisor bash procps joe mariadb-client \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
