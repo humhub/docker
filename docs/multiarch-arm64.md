@@ -70,7 +70,7 @@ Constraints:
        -f release_tag=v1.20.0-beta.0 -f target_commitish=develop -f test=true -f core_ref=develop
      ```
 8. **Step 3: routing** (must be on `main` before the first 1.20 beta)
-   - `release-dispatcher.yml` sends 1.20 and newer to the new file, everything else to `docker-publish-release.yml`.
+   - `release-dispatcher.yml` sends 1.20 and newer to the new file, everything else (including tags without a readable version) to `docker-publish-release.yml`.
    - `docker-publish-release.yml` refuses 1.20 and newer.
    - Both are removed again when 1.19 is retired.
 9. **Branch rotation (v1.20 release)**: current `develop` becomes new `main`; arm64 support rides forward automatically into new `main` and new `develop`. The v1.19 and v1.18 maintenance lines are unaffected (they stay on the amd64-only release workflow).
