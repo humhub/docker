@@ -27,7 +27,7 @@ jobs:
       push_rolling:  ${{ steps.resolve.outputs.push_rolling }}
       matrix:        ${{ steps.resolve.outputs.matrix }}
       immutable:     ${{ steps.immutable.outputs.value }}
-      core_sha:      ${{ steps.immutable.outputs.core_sha }}
+      core_sha:      ${{ steps.resolve.outputs.core_sha }}
       created:       ${{ steps.immutable.outputs.created }}
       docker_sha:    ${{ steps.immutable.outputs.docker_sha }}
     steps:
@@ -41,12 +41,23 @@ jobs:
           *)       TAG="${REF#v}-nightly";     HUMHUB_BRANCH="$REF" ;;
         esac
 
-        # Canonical platform set per ref (what the automated nightly builds):
-        # only develop (experimental-nightly) is multiarch; every other ref is amd64.
-        case "$REF" in
-          develop) CANONICAL="linux/amd64,linux/arm64" ;;
-          *)       CANONICAL="linux/amd64" ;;
-        esac
+        # Core commit to build and the HumHub version it carries (e.g. 1.20 from '1.20.0-dev')
+        CORE_SHA=$(git ls-remote https://github.com/humhub/humhub.git "refs/heads/$HUMHUB_BRANCH" | cut -f1)
+        [ -n "$CORE_SHA" ] || { echo "Could not resolve core branch $HUMHUB_BRANCH" >&2; exit 1; }
+        CORE_VERSION=$(curl -fsSL "https://raw.githubusercontent.com/humhub/humhub/$CORE_SHA/protected/humhub/config/common.php" \
+          | sed -n "s/^ *'version' => '\([0-9]\{1,\}\.[0-9]\{1,\}\).*/\1/p" | head -n1)
+        [[ "$CORE_VERSION" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "Could not read the HumHub version of $CORE_SHA" >&2; exit 1; }
+
+        # Canonical platform set (what the automated nightly builds): amd64 and arm64 from
+        # HumHub MULTIARCH_SINCE on, amd64 only for older versions. Gated by the core version,
+        # not by the branch name, so it follows the code when branches rotate at a release.
+        MULTIARCH_SINCE="1.20"
+        if [ "$(printf '%s\n' "$MULTIARCH_SINCE" "$CORE_VERSION" | sort -V | head -n1)" = "$MULTIARCH_SINCE" ]; then
+          CANONICAL="linux/amd64,linux/arm64"
+        else
+          CANONICAL="linux/amd64"
+        fi
+        echo "HumHub $CORE_VERSION ($HUMHUB_BRANCH): $CANONICAL"
 
         # Manual dispatch may narrow the platforms; the cron / workflow_call path
         # supplies no input and uses the canonical set.
@@ -77,6 +88,7 @@ jobs:
         echo "ref=$REF"                     >> $GITHUB_OUTPUT
         echo "tag=$TAG"                     >> $GITHUB_OUTPUT
         echo "humhub_branch=$HUMHUB_BRANCH" >> $GITHUB_OUTPUT
+        echo "core_sha=$CORE_SHA"           >> $GITHUB_OUTPUT
         echo "push_rolling=$PUSH_ROLLING"   >> $GITHUB_OUTPUT
         echo "matrix=$MATRIX"               >> $GITHUB_OUTPUT
 
@@ -87,12 +99,11 @@ jobs:
         NOW=$(date -u +%s)
         TIMESTAMP=$(date -u -d @$NOW '+%Y%m%d%H%M%S')
         CREATED=$(date -u -d @$NOW '+%Y-%m-%dT%H:%M:%SZ')
-        GIT_SHA=$(git ls-remote https://github.com/humhub/humhub.git refs/heads/${{ steps.resolve.outputs.humhub_branch }} | cut -f1)
+        GIT_SHA="${{ steps.resolve.outputs.core_sha }}"
         # Commit of the docker branch to build (github.sha would be the dispatcher's main commit)
         DOCKER_SHA=$(git ls-remote "https://github.com/${{ github.repository }}.git" "refs/heads/${{ steps.resolve.outputs.ref }}" | cut -f1)
-        [ -n "$GIT_SHA" ] && [ -n "$DOCKER_SHA" ] || { echo "Could not resolve core or docker revision" >&2; exit 1; }
+        [ -n "$DOCKER_SHA" ] || { echo "Could not resolve docker revision" >&2; exit 1; }
         echo "value=${{ steps.resolve.outputs.tag }}-${TIMESTAMP}-${GIT_SHA:0:7}" >> $GITHUB_OUTPUT
-        echo "core_sha=${GIT_SHA}"                >> $GITHUB_OUTPUT
         echo "created=${CREATED}"                 >> $GITHUB_OUTPUT
         echo "docker_sha=${DOCKER_SHA}"           >> $GITHUB_OUTPUT
 
