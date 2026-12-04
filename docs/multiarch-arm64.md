@@ -10,7 +10,7 @@ Working notes for adding `linux/arm64` support to the HumHub Docker image.
   - `image/Dockerfile` — add `--platform=$BUILDPLATFORM` to the **builder** stage only (runtime stage stays unpinned) so asset compilation runs natively instead of under QEMU.
   - `.github/workflows/docker-publish-nightly.yml`
   - `.github/workflows/docker-publish-release.yml`
-- Branch-name gating is **not** rotation-proof: a gate keyed on `develop`/`main` is evaluated at runtime by branch name, but code rotates while the names stay put. Use it only for nightly; use **version gating** for releases.
+- Branch-name gating is **not** rotation-proof: a gate keyed on `develop`/`main` is evaluated at runtime by branch name, but code rotates while the names stay put. Nightly and release builds are therefore gated by the **HumHub version** (arm64 from 1.20 on).
 - **Automated (cron) nightly runs from `main`.** The cron dispatcher fires from the default branch and calls the inner workflow via a local `uses: ./...` ref, so GitHub resolves the **workflow steps from `main`**, regardless of the matrix `ref`. Only the **build context** (`Dockerfile`, `image/*`) is checked out from the `ref` input. Therefore develop-only changes to the workflow *steps* do **not** affect the automated nightly until rotation carries them to main. The arm64 *image* for older version lines stays off via the gate either way.
 - **Rolling channel tags must not be moved by partial builds.** The rolling tag (`experimental-nightly`) and the immutable `…-<ts>-<sha>` tag are pushed on every run. A manual run that narrows the platform set (amd64-only or arm64-only) would otherwise overwrite the shared `experimental-nightly` with a single-arch image — breaking `docker pull` for the other arch. Guard: only push the rolling tag when the resolved platform set equals the ref's **canonical** set (develop → both); narrowed manual runs publish the immutable tag only.
 - **Pre-rotation, multiarch `experimental-nightly` is not durable.** Cron (main's pre-buildx, amd64-only workflow) re-points `experimental-nightly` to amd64 every night. A manual full build makes it multiarch only until the next cron run. Accepted for now; becomes durable at rotation when the buildx workflow reaches main.
@@ -29,7 +29,7 @@ new develop          <-  cut from new main
 Constraints:
 - Release images of 1.19.x and older must stay amd64-only. The version gate in Step 2 guarantees this on whatever branch the workflow copy runs.
 - arm64 work must **survive** rotation: landing on `develop` propagates to both new branches.
-- The nightly gate is keyed on the branch name (`develop` only). After the rotation `stable-nightly` is built from the 1.20 line but stays amd64-only until the gate is extended to `main`.
+- The nightly gate is keyed on the core version (Step 1c), so `stable-nightly` becomes multiarch by itself as soon as core `master` is 1.20.
 
 ## Steps from now until final rotation
 
@@ -54,10 +54,15 @@ Constraints:
    - `build` runs once per platform on a native runner (`ubuntu-24.04`, `ubuntu-24.04-arm`; same Ubuntu release, set once as `UBUNTU` in the workflow) and pushes untagged by digest.
    - `merge` combines the digests into one image index with `docker buildx imagetools create` and pushes all tags at once. Tags only move when all platform builds succeeded.
    - The ref gate is unchanged: `develop` is multiarch, every other ref amd64 (one build job).
-6. **Step 2 — releases**
+6. **Step 1c: version gate for nightly** (replaces the ref gate)
+   - `prepare` reads the HumHub version of the core commit it builds from `protected/humhub/config/common.php` (e.g. `1.20` from `1.20.0-dev`).
+   - Version `>= 1.20` (`MULTIARCH_SINCE`) is built for amd64 and arm64, older versions for amd64 only. Today: `experimental-nightly` multiarch, `stable-nightly` amd64.
+   - If the version cannot be read, the run fails and no tag moves. There is no silent fallback to amd64, which would drop arm64 from a multiarch tag unnoticed.
+   - No branch name is involved, so the same workflow is correct on `main` and `develop` and across the rotation.
+7. **Step 2 — releases**
    - Prerequisite: Step 1b has proven itself for the nightly builds.
    - Convert `docker-publish-release.yml` to the same three jobs as Step 1b (`prepare`, `build` per platform on a native runner, `merge`), without QEMU.
    - `merge` pushes all release tags in one step (version, immutable, `<minor>-beta`, and `<minor>` / `stable` where applicable), so no tag moves if one platform build fails.
    - Gate arm64 on **HumHub version `>= 1.20`** (from the computed `MINOR`), **not** branch name. 1.19.x and older stay amd64-only (one build job); 1.20+ always multiarch.
-7. **Merge Step 2** into `develop`.
-8. **Branch rotation (v1.20 release)**: current `develop` becomes new `main`; arm64 support rides forward automatically into new `main` and new `develop`. The v1.19 and v1.18 maintenance lines are unaffected (version gate keeps them amd64-only).
+8. **Merge Step 2** into `develop`.
+9. **Branch rotation (v1.20 release)**: current `develop` becomes new `main`; arm64 support rides forward automatically into new `main` and new `develop`. The v1.19 and v1.18 maintenance lines are unaffected (version gate keeps them amd64-only).
