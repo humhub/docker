@@ -27,7 +27,7 @@ new develop          <-  cut from new main
 ```
 
 Constraints:
-- Release images of 1.19.x and older must stay amd64-only. The version gate in Step 2 guarantees this on whatever branch the workflow copy runs.
+- Release images of 1.19.x and older must stay amd64-only. They keep using `docker-publish-release.yml`; the multiarch release workflow (Step 2) refuses them.
 - arm64 work must **survive** rotation: landing on `develop` propagates to both new branches.
 - The nightly gate is keyed on the core version (Step 1c), so `stable-nightly` becomes multiarch by itself as soon as core `master` is 1.20.
 
@@ -59,10 +59,18 @@ Constraints:
    - Version `>= 1.20` (`MULTIARCH_SINCE`) is built for amd64 and arm64, older versions for amd64 only. Today: `experimental-nightly` multiarch, `stable-nightly` amd64.
    - If the version cannot be read, the run fails and no tag moves. There is no silent fallback to amd64, which would drop arm64 from a multiarch tag unnoticed.
    - No branch name is involved, so the same workflow is correct on `main` and `develop` and across the rotation.
-7. **Step 2 — releases**
+7. **Step 2: separate release workflow for 1.20 and newer**
    - Prerequisite: Step 1b has proven itself for the nightly builds.
-   - Convert `docker-publish-release.yml` to the same three jobs as Step 1b (`prepare`, `build` per platform on a native runner, `merge`), without QEMU.
+   - New file `docker-publish-release-multiarch.yml` with the same three jobs as Step 1b (`prepare`, `build` per platform on a native runner, `merge`), always amd64 and arm64. `docker-publish-release.yml` stays untouched for 1.19.x and older (amd64 only).
    - `merge` pushes all release tags in one step (version, immutable, `<minor>-beta`, and `<minor>` / `stable` where applicable), so no tag moves if one platform build fails.
-   - Gate arm64 on **HumHub version `>= 1.20`** (from the computed `MINOR`), **not** branch name. 1.19.x and older stay amd64-only (one build job); 1.20+ always multiarch.
-8. **Merge Step 2** into `develop`.
-9. **Branch rotation (v1.20 release)**: current `develop` becomes new `main`; arm64 support rides forward automatically into new `main` and new `develop`. The v1.19 and v1.18 maintenance lines are unaffected (version gate keeps them amd64-only).
+   - Versions older than 1.20 are refused. Nothing calls the file yet, so merging it changes no build.
+   - Test mode (manual run only): `test` pushes a single tag `<version>-test-nightly-<ts>-<sha>` and only prints the release tags a real run would push. The tag matches the immutable nightly pattern, so the nightly cleanup removes it. `core_ref` builds a core branch while the release tag does not exist yet:
+     ```
+     gh workflow run docker-publish-release-multiarch.yml --ref develop \
+       -f release_tag=v1.20.0-beta.0 -f target_commitish=develop -f test=true -f core_ref=develop
+     ```
+8. **Step 3: routing** (must be on `main` before the first 1.20 beta)
+   - `release-dispatcher.yml` sends 1.20 and newer to the new file, everything else to `docker-publish-release.yml`.
+   - `docker-publish-release.yml` refuses 1.20 and newer.
+   - Both are removed again when 1.19 is retired.
+9. **Branch rotation (v1.20 release)**: current `develop` becomes new `main`; arm64 support rides forward automatically into new `main` and new `develop`. The v1.19 and v1.18 maintenance lines are unaffected (they stay on the amd64-only release workflow).
