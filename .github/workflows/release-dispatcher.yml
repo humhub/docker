@@ -22,21 +22,47 @@ jobs:
     outputs:
       release_tag:       ${{ steps.resolve.outputs.release_tag }}
       target_commitish:  ${{ steps.resolve.outputs.target_commitish }}
+      multiarch:         ${{ steps.resolve.outputs.multiarch }}
     steps:
     - name: Resolve release tag and target branch
       id: resolve
       run: |
         if [[ "${{ github.event_name }}" == "repository_dispatch" ]]; then
-          echo "release_tag=${{ github.event.client_payload.tag }}"                    >> $GITHUB_OUTPUT
-          echo "target_commitish=${{ github.event.client_payload.target_commitish }}"  >> $GITHUB_OUTPUT
+          RELEASE_TAG="${{ github.event.client_payload.tag }}"
+          TARGET_COMMITISH="${{ github.event.client_payload.target_commitish }}"
         else
-          echo "release_tag=${{ inputs.release_tag }}"           >> $GITHUB_OUTPUT
-          echo "target_commitish=${{ inputs.target_commitish }}"  >> $GITHUB_OUTPUT
+          RELEASE_TAG="${{ inputs.release_tag }}"
+          TARGET_COMMITISH="${{ inputs.target_commitish }}"
         fi
+
+        # HumHub MULTIARCH_SINCE and newer are built for amd64 and arm64 by
+        # docker-publish-release-multiarch.yml. Older versions, and tags without a
+        # readable version, stay on docker-publish-release.yml (amd64 only).
+        MULTIARCH_SINCE="1.20"
+        MINOR=$(echo "${RELEASE_TAG#v}" | cut -d. -f1-2)
+        MULTIARCH="false"
+        if [[ "$MINOR" =~ ^[0-9]+\.[0-9]+$ ]] && [ "$(printf '%s\n' "$MULTIARCH_SINCE" "$MINOR" | sort -V | head -n1)" = "$MULTIARCH_SINCE" ]; then
+          MULTIARCH="true"
+        fi
+        echo "$RELEASE_TAG ($TARGET_COMMITISH): multiarch=$MULTIARCH"
+
+        echo "release_tag=$RELEASE_TAG"            >> $GITHUB_OUTPUT
+        echo "target_commitish=$TARGET_COMMITISH"  >> $GITHUB_OUTPUT
+        echo "multiarch=$MULTIARCH"                >> $GITHUB_OUTPUT
 
   build:
     needs: resolve
+    if: needs.resolve.outputs.multiarch != 'true'
     uses: ./.github/workflows/docker-publish-release.yml
+    with:
+      release_tag:      ${{ needs.resolve.outputs.release_tag }}
+      target_commitish: ${{ needs.resolve.outputs.target_commitish }}
+    secrets: inherit
+
+  build-multiarch:
+    needs: resolve
+    if: needs.resolve.outputs.multiarch == 'true'
+    uses: ./.github/workflows/docker-publish-release-multiarch.yml
     with:
       release_tag:      ${{ needs.resolve.outputs.release_tag }}
       target_commitish: ${{ needs.resolve.outputs.target_commitish }}
