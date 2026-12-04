@@ -1,0 +1,227 @@
+name: Docker Publish Release Image CI (multiarch)
+# Release builds for HumHub 1.20 and newer: linux/amd64 and linux/arm64, one build job
+# per platform on a native runner. Older versions use docker-publish-release.yml.
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: 'HumHub release tag (e.g. v1.20.0, v1.20.0-beta.1)'
+        required: true
+        type: string
+      target_commitish:
+        description: 'Branch the release was cut from in humhub/humhub (e.g. master, develop, v1.20)'
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'HumHub release tag (e.g. v1.20.0, v1.20.0-beta.1)'
+        required: true
+        type: string
+      target_commitish:
+        description: 'Branch the release was cut from in humhub/humhub (e.g. master, develop, v1.20)'
+        required: true
+        type: string
+      test:
+        description: 'Test mode: push one self-cleaning test tag only, no release tags'
+        required: false
+        type: boolean
+        default: false
+      core_ref:
+        description: 'Test mode only: core branch to build when the release tag does not exist yet (e.g. develop)'
+        required: false
+        type: string
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      core_checkout: ${{ steps.resolve.outputs.core_checkout }}
+      core_sha:      ${{ steps.resolve.outputs.core_sha }}
+      docker_sha:    ${{ steps.resolve.outputs.docker_sha }}
+      created:       ${{ steps.resolve.outputs.created }}
+      immutable:     ${{ steps.resolve.outputs.immutable }}
+      tags:          ${{ steps.resolve.outputs.tags }}
+      matrix:        ${{ steps.resolve.outputs.matrix }}
+    steps:
+    - name: Resolve build parameters
+      id: resolve
+      env:
+        RELEASE_TAG: ${{ inputs.release_tag }}
+        TARGET:      ${{ inputs.target_commitish }}
+        TEST:        ${{ inputs.test }}
+        CORE_REF:    ${{ inputs.core_ref }}
+      run: |
+        VERSION="${RELEASE_TAG#v}"                    # e.g. 1.20.0-beta.1 or 1.20.2
+        [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "Not a HumHub version: $RELEASE_TAG" >&2; exit 1; }
+        MINOR=$(echo "$VERSION" | cut -d. -f1-2)      # e.g. 1.20
+        [ "$TEST" = "true" ] || TEST="false"
+
+        # This workflow always builds amd64 and arm64. Older versions are amd64 only
+        # and belong to docker-publish-release.yml.
+        MULTIARCH_SINCE="1.20"
+        if [ "$TEST" = "false" ] && [ "$(printf '%s\n' "$MULTIARCH_SINCE" "$MINOR" | sort -V | head -n1)" != "$MULTIARCH_SINCE" ]; then
+          echo "HumHub $VERSION is older than $MULTIARCH_SINCE, use docker-publish-release.yml" >&2; exit 1
+        fi
+        if [ "$TEST" = "false" ] && [ -n "$CORE_REF" ]; then
+          echo "core_ref is only allowed in test mode" >&2; exit 1
+        fi
+
+        # Releases from develop are always betas. Releases from master are new
+        # stable releases that also receive the stable tag. All other targets
+        # are maintenance releases built from their corresponding version branch.
+        if [[ "$TARGET" == "develop" ]]; then
+          IS_BETA="true";  DOCKER_BRANCH="develop"; PUSH_STABLE="false"
+        elif [[ "$TARGET" == "master" ]]; then
+          IS_BETA="false"; DOCKER_BRANCH="main";    PUSH_STABLE="true"
+        else
+          IS_BETA="false"; DOCKER_BRANCH="$TARGET"; PUSH_STABLE="false"
+        fi
+
+        # Core commit to build. A release is built from its tag (peeled, if annotated).
+        # Test mode may build a core branch instead, pinned to its current commit so
+        # that all platform builds use the same source.
+        CORE=https://github.com/humhub/humhub.git
+        if [ -n "$CORE_REF" ]; then
+          CORE_SHA=$(git ls-remote "$CORE" "refs/heads/$CORE_REF" | cut -f1)
+          CORE_CHECKOUT="$CORE_SHA"
+        else
+          CORE_SHA=$(git ls-remote "$CORE" "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}" | tail -n1 | cut -f1)
+          CORE_CHECKOUT="$RELEASE_TAG"
+        fi
+        [ -n "$CORE_SHA" ] || { echo "Could not resolve core ${CORE_REF:-$RELEASE_TAG}" >&2; exit 1; }
+
+        # Commit of the docker branch to build (github.sha would be the dispatcher's main commit)
+        DOCKER_SHA=$(git ls-remote "https://github.com/${{ github.repository }}.git" "refs/heads/$DOCKER_BRANCH" | cut -f1)
+        [ -n "$DOCKER_SHA" ] || { echo "Could not resolve docker branch $DOCKER_BRANCH" >&2; exit 1; }
+
+        # Resolved once here so all platform builds share tag, timestamp and revisions
+        NOW=$(date -u +%s)
+        TIMESTAMP=$(date -u -d @$NOW '+%Y%m%d%H%M%S')
+        CREATED=$(date -u -d @$NOW '+%Y-%m-%dT%H:%M:%SZ')
+
+        # Test mode uses a tag that matches the immutable nightly pattern,
+        # so the nightly cleanup removes it again.
+        if [ "$TEST" = "true" ]; then
+          IMMUTABLE="$VERSION-test-nightly-$TIMESTAMP-${CORE_SHA:0:7}"
+        else
+          IMMUTABLE="$VERSION-$TIMESTAMP-${CORE_SHA:0:7}"
+        fi
+
+        RELEASE_TAGS="$IMMUTABLE $VERSION $MINOR-beta"
+        if [ "$IS_BETA" = "false" ];    then RELEASE_TAGS="$RELEASE_TAGS $MINOR"; fi
+        if [ "$PUSH_STABLE" = "true" ]; then RELEASE_TAGS="$RELEASE_TAGS stable"; fi
+
+        # Test mode pushes the test tag only. No release tag is moved.
+        if [ "$TEST" = "true" ]; then
+          TAGS="$IMMUTABLE"
+        else
+          TAGS="$RELEASE_TAGS"
+        fi
+
+        # One build job per platform, each on a native runner (no QEMU emulation).
+        # Both runners are pinned to the same Ubuntu release, as arm64 has no "latest" label.
+        UBUNTU="24.04"
+        MATRIX=$(jq -cn --arg p "linux/amd64,linux/arm64" --arg u "$UBUNTU" '{include: [$p | split(",")[] | {
+          platform: .,
+          arch: sub("linux/"; ""),
+          runner: ("ubuntu-" + $u + (if . == "linux/arm64" then "-arm" else "" end))
+        }]}')
+
+        {
+          echo "HumHub $VERSION from core ${CORE_REF:-$RELEASE_TAG} ($CORE_SHA), docker $DOCKER_BRANCH ($DOCKER_SHA)"
+          echo "Test mode: $TEST"
+          echo "Tags to push: $TAGS"
+          [ "$TEST" = "false" ] || echo "Release tags a real run would push: $RELEASE_TAGS"
+        } | tee -a "$GITHUB_STEP_SUMMARY"
+
+        echo "core_checkout=$CORE_CHECKOUT" >> $GITHUB_OUTPUT
+        echo "core_sha=$CORE_SHA"           >> $GITHUB_OUTPUT
+        echo "docker_sha=$DOCKER_SHA"       >> $GITHUB_OUTPUT
+        echo "created=$CREATED"             >> $GITHUB_OUTPUT
+        echo "immutable=$IMMUTABLE"         >> $GITHUB_OUTPUT
+        echo "tags=$TAGS"                   >> $GITHUB_OUTPUT
+        echo "matrix=$MATRIX"               >> $GITHUB_OUTPUT
+
+  build:
+    needs: prepare
+    strategy:
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.prepare.outputs.docker_sha }}
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Docker Login
+      env:
+        DOCKER_USER: ${{ secrets.DOCKER_USER }}
+        DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+      run: docker login -u $DOCKER_USER -p $DOCKER_PASSWORD
+
+    # Pushed untagged (by digest); the merge job assembles the tagged image index
+    - name: Build and push by digest
+      id: build
+      uses: docker/build-push-action@v6
+      with:
+        context: ./image
+        file: ./image/Dockerfile
+        platforms: ${{ matrix.platform }}
+        provenance: false
+        build-args: |
+          HUMHUB_GIT_BRANCH=${{ needs.prepare.outputs.core_checkout }}
+          HUMHUB_GIT_REVISION=${{ needs.prepare.outputs.core_sha }}
+          IMAGE_REVISION=${{ needs.prepare.outputs.docker_sha }}
+          IMAGE_CREATED=${{ needs.prepare.outputs.created }}
+          IMAGE_TAG=${{ needs.prepare.outputs.immutable }}
+        outputs: type=image,name=humhub/humhub,push-by-digest=true,name-canonical=true,push=true
+
+    - name: Export digest
+      run: |
+        mkdir -p "${{ runner.temp }}/digests"
+        DIGEST="${{ steps.build.outputs.digest }}"
+        touch "${{ runner.temp }}/digests/${DIGEST#sha256:}"
+
+    - name: Upload digest
+      uses: actions/upload-artifact@v4
+      with:
+        name: digests-release-${{ matrix.arch }}
+        path: ${{ runner.temp }}/digests/*
+        if-no-files-found: error
+        retention-days: 1
+
+  merge:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+    - name: Download digests
+      uses: actions/download-artifact@v4
+      with:
+        path: ${{ runner.temp }}/digests
+        pattern: digests-release-*
+        merge-multiple: true
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Docker Login
+      env:
+        DOCKER_USER: ${{ secrets.DOCKER_USER }}
+        DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+      run: docker login -u $DOCKER_USER -p $DOCKER_PASSWORD
+
+    # All tags are pushed in one step, so no tag moves if a platform build failed
+    - name: Create image index and push tags
+      working-directory: ${{ runner.temp }}/digests
+      run: |
+        TAGS=()
+        for TAG in ${{ needs.prepare.outputs.tags }}; do
+          TAGS+=(-t "humhub/humhub:$TAG")
+        done
+        docker buildx imagetools create "${TAGS[@]}" $(printf 'humhub/humhub@sha256:%s ' *)
+
+    - name: Inspect image
+      run: docker buildx imagetools inspect "humhub/humhub:${{ needs.prepare.outputs.immutable }}"
