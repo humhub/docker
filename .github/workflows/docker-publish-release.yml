@@ -32,6 +32,13 @@ jobs:
         VERSION="${RELEASE_TAG#v}"                    # e.g. 1.19.0-beta.1 or 1.18.2
         MINOR=$(echo "$VERSION" | cut -d. -f1-2)      # e.g. 1.19 or 1.18
 
+        # HumHub 1.20 and newer are built for amd64 and arm64 by
+        # docker-publish-release-multiarch.yml and must not be built here.
+        MULTIARCH_SINCE="1.20"
+        if [[ "$MINOR" =~ ^[0-9]+\.[0-9]+$ ]] && [ "$(printf '%s\n' "$MULTIARCH_SINCE" "$MINOR" | sort -V | head -n1)" = "$MULTIARCH_SINCE" ]; then
+          echo "HumHub $VERSION is $MULTIARCH_SINCE or newer, use docker-publish-release-multiarch.yml" >&2; exit 1
+        fi
+
         # Releases from develop are always betas. Releases from master are new
         # stable releases that also receive the stable tag. All other targets
         # are maintenance releases built from their corresponding version branch.

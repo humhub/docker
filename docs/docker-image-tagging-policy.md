@@ -162,8 +162,11 @@ humhub/humhub
 humhub/docker
   .github/workflows/
     release-dispatcher.yml     ← main branch only; receives repository_dispatch;
-                                  triggers docker-publish-release.yml
-    docker-publish-release.yml ← all branches; reusable release build logic
+                                  triggers one of the two release workflows
+    docker-publish-release.yml ← reusable release build logic, up to HumHub 1.19 (amd64)
+    docker-publish-release-multiarch.yml
+                               ← reusable release build logic, HumHub 1.20 and newer
+                                  (amd64 and arm64)
 ```
 
 A GitHub App with **Actions: read and write** permission, installed on `humhub/docker`, is used
