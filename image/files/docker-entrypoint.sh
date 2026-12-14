@@ -105,13 +105,7 @@ if [ "$HUMHUB_DOCKER__ACCESS_LOG" = "true" ]; then
   # HTTP access log
   log {
     ${_access_log_output}
-    format filter {
-      wrap ${HUMHUB_DOCKER__ACCESS_LOG_FORMAT}
-      # Redact the Mercure authorization query parameter
-      request>uri query {
-        replace authorization REDACTED
-      }
-    }
+    format ${HUMHUB_DOCKER__ACCESS_LOG_FORMAT}
   }
 EOF
 )"
@@ -142,6 +136,9 @@ EOF
 if [ "${HUMHUB_DOCKER__MERCURE_ENABLE}" = "true" ]; then
   export MERCURE_SECRET_PUB="$(head -c 32 /dev/urandom | base64)"
   export MERCURE_SECRET_SUB="$(head -c 32 /dev/urandom | base64)"
+  # Stable token identifiers for both listeners, including behind a TLS-terminating proxy.
+  export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__ISSUER="https://humhub.invalid"
+  export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__RESOURCE_IDENTIFIER="https://humhub.invalid/.well-known/mercure"
   export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__CLASS='humhub\modules\live\driver\MercurePushDriver'
   export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__JWT_KEY_SUBSCRIBER="${MERCURE_SECRET_SUB}"
   export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__JWT_KEY_PUBLISHER="${MERCURE_SECRET_PUB}"
@@ -173,12 +170,17 @@ if [ "${HUMHUB_DOCKER__MERCURE_ENABLE}" = "true" ]; then
 http://127.0.0.1:${_mercure_internal_port} {
       bind 127.0.0.1
       mercure {
-            # name and protocol_version_compatibility: see the public mercure block below
             name humhub
-            protocol_version_compatibility 8
             transport local
-            publisher_jwt {env.MERCURE_SECRET_PUB} HS256
-            subscriber_jwt {env.MERCURE_SECRET_SUB} HS256
+            resource_identifier ${HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__RESOURCE_IDENTIFIER}
+            issuer ${HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__ISSUER} {
+                  publisher {
+                        jwt {env.MERCURE_SECRET_PUB} HS256
+                  }
+                  subscriber {
+                        jwt {env.MERCURE_SECRET_SUB} HS256
+                  }
+            }
       }
 }
 EOF
@@ -186,20 +188,20 @@ EOF
   fi
 
   mkdir -p /data/caddy; chown www-data:www-data /data/caddy
-  export CADDY_SERVER_EXTRA_DIRECTIVES+="$(cat <<'EOF'
-      # Enable Mercure
-      # protocol_version_compatibility 8 is transitional: Mercure 1.0 (FrankenPHP >= 1.13)
-      # only accepts publisher_jwt/subscriber_jwt and the 0.x token/topic format HumHub
-      # core currently uses in compatibility mode. Drop it once core speaks Mercure 1.0.
-      # name: Mercure 1.0 allows only one unnamed hub and pools the "local" transport by
-      # hub name. The internal publish listener above must carry the same name, otherwise
-      # its publishes never reach subscribers of this public hub.
+  export CADDY_SERVER_EXTRA_DIRECTIVES+="$(cat <<EOF
+      # Share the named local transport and token identifiers with the loopback listener.
       mercure {
             name humhub
-            protocol_version_compatibility 8
             transport local
-            publisher_jwt {env.MERCURE_SECRET_PUB} HS256
-            subscriber_jwt {env.MERCURE_SECRET_SUB} HS256
+            resource_identifier ${HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__RESOURCE_IDENTIFIER}
+            issuer ${HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__ISSUER} {
+                  publisher {
+                        jwt {env.MERCURE_SECRET_PUB} HS256
+                  }
+                  subscriber {
+                        jwt {env.MERCURE_SECRET_SUB} HS256
+                  }
+            }
             anonymous
       }
 EOF
