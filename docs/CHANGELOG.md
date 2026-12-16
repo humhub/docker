@@ -3,7 +3,7 @@ Changelog
 
 Unreleased
 ----------
-- Enh: Use Mercure protocol 1.0 with a shared issuer and resource identifier for the public and internal listeners (humhub/humhub#8936)
+- Enh: Use Mercure protocol 1.0 with a shared, configurable issuer and resource identifier for the public and internal listeners (humhub/humhub#8936)
 
 November 28, 2026
 -----------------

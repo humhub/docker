@@ -137,8 +137,10 @@ if [ "${HUMHUB_DOCKER__MERCURE_ENABLE}" = "true" ]; then
   export MERCURE_SECRET_PUB="$(head -c 32 /dev/urandom | base64)"
   export MERCURE_SECRET_SUB="$(head -c 32 /dev/urandom | base64)"
   # Stable token identifiers for both listeners, including behind a TLS-terminating proxy.
-  export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__ISSUER="https://humhub.invalid"
-  export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__RESOURCE_IDENTIFIER="https://humhub.invalid/.well-known/mercure"
+  : "${HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__ISSUER:=https://humhub.invalid}"
+  export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__ISSUER
+  : "${HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__RESOURCE_IDENTIFIER:=https://humhub.invalid/.well-known/mercure}"
+  export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__RESOURCE_IDENTIFIER
   export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__CLASS='humhub\modules\live\driver\MercurePushDriver'
   export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__JWT_KEY_SUBSCRIBER="${MERCURE_SECRET_SUB}"
   export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__JWT_KEY_PUBLISHER="${MERCURE_SECRET_PUB}"

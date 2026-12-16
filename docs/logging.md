@@ -75,10 +75,8 @@ log is off, and server diagnostics/errors go to `stderr` as JSON.
 | `HUMHUB_DOCKER__ACCESS_LOG_ROLL_SIZE` | `100MiB` | size | Rotate file after this size                  |
 | `HUMHUB_DOCKER__ACCESS_LOG_ROLL_KEEP` | `5` | count | Number of rotated files to keep              |
 
-The Mercure `authorization` query parameter is always redacted in the access log
-(the Mercure real-time hub passes its subscriber JWT this way when a browser
-`EventSource` cannot send a header). The filter is a no-op when the parameter is
-absent, so it is kept on regardless of whether Mercure is enabled.
+Mercure clients send access tokens in the `Authorization` header. Caddy redacts
+this header's value in the access log by default.
 
 ### Server runtime/error log
 
