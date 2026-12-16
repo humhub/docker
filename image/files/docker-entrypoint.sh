@@ -144,7 +144,6 @@ if [ "${HUMHUB_DOCKER__MERCURE_ENABLE}" = "true" ]; then
   export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__CLASS='humhub\modules\live\driver\MercurePushDriver'
   export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__JWT_KEY_SUBSCRIBER="${MERCURE_SECRET_SUB}"
   export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__JWT_KEY_PUBLISHER="${MERCURE_SECRET_PUB}"
-  export HUMHUB_CONFIG__COMPONENTS__LIVE__DRIVER__VERIFY_SSL="false"
 
   # The hub is embedded in this container. The browser subscribes over the public
   # SERVER_NAME address (usually HTTPS), but the server also has to publish to the hub
@@ -204,7 +203,6 @@ EOF
                         jwt {env.MERCURE_SECRET_SUB} HS256
                   }
             }
-            anonymous
       }
 EOF
 )"
