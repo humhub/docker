@@ -1,6 +1,10 @@
 Changelog
 =========
 
+December 16, 2026
+-----------------
+- Enh: Use Mercure protocol 1.0 with a shared, configurable issuer and resource identifier, and require authentication for public subscriptions (humhub/humhub#8936)
+
 November 28, 2026
 -----------------
 - Enh: Include ffmpeg and ffprobe for video and audio files (dimensions, duration, the audio track for speech recognition); set through `HUMHUB_CONFIG__MODULES__FILE__FFPROBE_PATH` and `HUMHUB_CONFIG__MODULES__FILE__FFMPEG_PATH` (requires HumHub 1.20, humhub/humhub#8797 and humhub/humhub#8803)
