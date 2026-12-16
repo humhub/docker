@@ -1,8 +1,8 @@
 Changelog
 =========
 
-Unreleased
-----------
+December 16, 2026
+-----------------
 - Enh: Use Mercure protocol 1.0 with a shared, configurable issuer and resource identifier, and require authentication for public subscriptions (humhub/humhub#8936)
 
 November 28, 2026
