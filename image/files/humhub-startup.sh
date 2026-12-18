@@ -18,5 +18,9 @@ if [[ $adminSettings == *"installationId"* ]]; then
    # still have pending migrations, and humhub-wait-ready.sh keeps the scheduler and the workers
    # waiting until none is left.
    /app/yii migrate/up --includeModuleMigrations=1 --interactive=0
+   # A new container starts with empty published assets. Publish them and build the theme CSS now, once the
+   # modules are up to date, so the first request does not wait for it. A failure is reported and not fatal:
+   # HumHub then publishes the missing assets on the first request, as before.
+   /app/yii cache/warm
 
 fi
