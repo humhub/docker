@@ -25,8 +25,10 @@ RUN git clone https://github.com/humhub/humhub.git . && \
 FROM dunglas/frankenphp:1-php8.4
 
 USER root
-#RUN apt-get update && apt-get install -y supervisor bash && rm -rf /var/lib/apt/lists/*
-RUN apt-get update && apt-get install -y supervisor bash procps joe mariadb-client
+RUN apt-get update \
+    && apt-get install -y supervisor bash procps joe mariadb-client \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -93,6 +95,8 @@ ENV HUMHUB_DOCKER=true \
     HUMHUB_ALIASES__LOGS=/data/logs \
     HUMHUB_ALIASES__THEMES=/data/themes \
     HUMHUB_CONFIG__COMPONENTS__FS__MOUNTS__DATA__PATH=/data/uploads \
+    HUMHUB_CONFIG__MODULES__FILE__FFPROBE_PATH=/usr/bin/ffprobe \
+    HUMHUB_CONFIG__MODULES__FILE__FFMPEG_PATH=/usr/bin/ffmpeg \
     HUMHUB_DOCKER__AUTOSTART_FRANKENPHP=true \
     HUMHUB_DOCKER__AUTOSTART_SCHEDULER=true \
     HUMHUB_DOCKER__AUTOSTART_WORKER=true \
@@ -110,9 +114,7 @@ ENV HUMHUB_DOCKER=true \
     HUMHUB_DOCKER__SERVER_LOG_FILE=/data/logs/server.log \
     HUMHUB_DOCKER__ENABLE_APP_LOG_TO_STDOUT=true
 
-# URL probed by /app/bin/humhub-simple-healthcheck.sh. Empty (the default) derives it from the first
-# SERVER_NAME address, which is what decides how Caddy listens, and connects to it via 127.0.0.1.
-# Set it to probe another address or path instead, see docs/healthcheck.md
+# Healthcheck URL; empty derives it from SERVER_NAME, see docs/healthcheck.md
 ENV HUMHUB_DOCKER__HEALTHCHECK_URL=
 
 # Build metadata for HumHub, available as Yii::$app->params['docker'][...] (camelCase keys)

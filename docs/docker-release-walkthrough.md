@@ -53,7 +53,7 @@ release_tag      = v1.18.3
 target_commitish = master
 ```
 
-`build` job calls `docker-publish-release.yml` with both values.
+`build` job calls `docker-publish-release.yml` with both values. Releases of HumHub 1.20 and newer are routed to `docker-publish-release-multiarch.yml` instead (`build-multiarch` job, amd64 and arm64); it resolves the same values and pushes the same tags.
 
 ---
 
