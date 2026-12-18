@@ -30,6 +30,8 @@ github.event.release.tag_name         = v1.18.3
 github.event.release.target_commitish = master
 ```
 
+If the release target is a commit SHA instead of a branch, the workflow sends the first of `v<minor>`, `master` and `develop` that contains the tagged commit.
+
 Sends `repository_dispatch` to `humhub/docker`:
 
 ```json
