@@ -35,6 +35,19 @@ jobs:
           TARGET_COMMITISH="${{ inputs.target_commitish }}"
         fi
 
+        # The target must be the branch the release was cut from: it selects the
+        # branch of this repository to build from and decides on the stable tag.
+        # A release created with a commit as target carries a SHA instead, which
+        # would only fail later at checkout, so it is rejected here.
+        if [[ -z "$RELEASE_TAG" || -z "$TARGET_COMMITISH" ]]; then
+          echo "::error::Release tag and target branch are both required, got tag '$RELEASE_TAG' and target '$TARGET_COMMITISH'"
+          exit 1
+        fi
+        if [[ "$TARGET_COMMITISH" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::Target of $RELEASE_TAG is the commit $TARGET_COMMITISH, not a branch. Run this workflow manually with the branch the release was cut from (master, develop, v1.x) as target_commitish."
+          exit 1
+        fi
+
         # HumHub MULTIARCH_SINCE and newer are built for amd64 and arm64 by
         # docker-publish-release-multiarch.yml. Older versions, and tags without a
         # readable version, stay on docker-publish-release.yml (amd64 only).
