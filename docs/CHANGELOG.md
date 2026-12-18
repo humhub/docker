@@ -1,7 +1,7 @@
 Changelog
 =========
 
-December 10, 2026
+December 18, 2026
 -----------------
 - Enh: Set MARIADB_AUTO_UPGRADE=1 in the compose examples so the MariaDB container runs mariadb-upgrade on start after an image update
 
