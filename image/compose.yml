@@ -40,6 +40,7 @@ services:
       - ./mysql-data:/var/lib/mysql
     environment:
       - MYSQL_ROOT_PASSWORD=changeMe!DatabaseRootPassword!
+      - MARIADB_AUTO_UPGRADE=1
     expose:
       - "3306"
     healthcheck:
